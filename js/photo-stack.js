@@ -48,6 +48,30 @@ const PROJECT_PHOTOS = {
   'modal-16': ['alhzeimer.png', 'modals/m-alhzeimer.gif'],
   'modal-04': ['3dPart.jpg', 'modals/m-3dPart.gif'],
   'modal-06': ['ROV.jpg', 'modals/m-ROV.gif'],
+  // Rowan VR internship: no local photos, so these hotlink Rowan's
+  // and Unity's own published images (absolute URLs skip PHOTO_BASE).
+  'modal-20': [
+    {
+      src: 'https://today.rowan.edu/news/2023/09/images/mavrc_72.jpg',
+      alt: 'Rowan University 10-sided VR CAVE system showing an immersive simulation',
+    },
+    {
+      src: 'https://research.rowan.edu/_images/thecave.jpg',
+      alt: 'Researcher inside Rowan University VR CAVE interacting with a 3D anatomical model',
+    },
+    {
+      src: 'https://engineering.rowan.edu/_images/mavrc/banners/facilities-banner.jpg',
+      alt: 'Rowan University virtual reality center curved display with a 3D anatomical visualization',
+    },
+    {
+      src: 'https://cdn.sanity.io/images/fuvbjjlp/production/3ceae824928fcbff6348954ca585538d6544aa46-1925x1080.png?w=1080',
+      alt: 'Unity VR development: motion controllers in a virtual scene',
+    },
+    {
+      src: 'https://cdn.sanity.io/images/fuvbjjlp/production/ce326542a185f68c018c3a13f4b9bb07d0144c9c-1080x608.jpg',
+      alt: 'Unity XR interaction demo with virtual hands manipulating objects',
+    },
+  ],
 };
 
 // GIFs over roughly 5 MB. These load only when they are next up.
@@ -340,11 +364,14 @@ function loadSlideshowCards(cards) {
 }
 
 function buildModalStack(modal, media, photos) {
-  // Slideshow GIFs expand into one card per scene.
+  // Slideshow GIFs expand into one card per scene. Entries are local
+  // paths, or { src, alt } objects for hotlinked absolute URLs.
   const entries = photos.flatMap((photo) => {
-    const scenes = SLIDESHOW_GIFS[photo];
-    if (!scenes) return [{ photo }];
-    return Array.from({ length: scenes }, (_, scene) => ({ photo, scene }));
+    const path = typeof photo === 'string' ? photo : photo.src;
+    const alt = typeof photo === 'string' ? '' : (photo.alt ?? '');
+    const scenes = SLIDESHOW_GIFS[path];
+    if (!scenes) return [{ photo: path, alt }];
+    return Array.from({ length: scenes }, (_, scene) => ({ photo: path, alt, scene }));
   });
   const count = entries.length;
   const originalImage = media.querySelector('.popup-modal__image');
@@ -366,10 +393,12 @@ function buildModalStack(modal, media, photos) {
     const card = document.createElement('div');
     card.className = 'photo-stack__card';
     const cardImage = document.createElement('img');
-    cardImage.alt = index === 0 ? (originalImage?.alt ?? '') : '';
+    cardImage.alt = entry.alt || (index === 0 ? (originalImage?.alt ?? '') : '');
     cardImage.draggable = false;
     if (entry.scene === undefined) {
-      cardImage.dataset.src = PHOTO_BASE + entry.photo;
+      cardImage.dataset.src = /^https?:\/\//.test(entry.photo)
+        ? entry.photo
+        : PHOTO_BASE + entry.photo;
       if (HEAVY_PHOTOS.has(entry.photo)) card.dataset.heavy = 'true';
     } else {
       // Scene extracted from a slideshow GIF on first open.
