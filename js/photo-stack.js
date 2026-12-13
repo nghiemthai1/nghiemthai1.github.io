@@ -77,7 +77,7 @@ const SLIDESHOW_GIFS = {
   'modals/m-ROV.gif': 3,
 };
 
-const AUTO_PLAY_MS = 4000;
+const AUTO_PLAY_MS = 2500;
 const MANUAL_PAUSE_MS = 6000;
 const GRID_ICON =
   '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
