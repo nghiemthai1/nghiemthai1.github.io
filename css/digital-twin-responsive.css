@@ -20,13 +20,18 @@
 
    .digital-twin__launcher {
       min-width: 180px;
-      min-height: 64px;
-      grid-template-columns: 48px auto;
+      min-height: 72px;
+      grid-template-columns: 56px auto;
    }
 
    .digital-twin__launcher-mark {
-      width: 48px;
-      height: 48px;
+      width: 56px;
+      height: 56px;
+   }
+
+   .digital-twin__launcher-mark svg {
+      width: 38px;
+      height: 38px;
    }
 
    .digital-twin__panel::before {
