@@ -1,14 +1,20 @@
-// iMessage-style photo stacks for Selected Work project cards.
+// iMessage-style photo stacks inside the project details modal.
 //
-// Each project card image becomes a flippable stack of that project's
-// photos: drag or click to flip, hover arrows on PC, arrow keys when
-// focused, and gentle auto-play while the stack is on screen. The
-// Details chip (and clicking the card text) still opens the case
-// study modal exactly as before.
+// The front landing cards stay exactly as they were. When a project
+// case-study modal opens, its image area becomes a flippable stack of
+// that project's photos: drag or click to flip, hover arrows on PC,
+// arrow keys while the modal is open, and gentle auto-play while the
+// modal is open and the stack is on screen.
 //
-// Photos are keyed by the card's modal id. Stills come first and GIFs
-// last. Very heavy GIFs are flagged so they only download when they
-// are about to be shown, instead of on page load.
+// Stacks are built once at startup inside each (hidden) modal.
+// Magnific Popup moves the modal element into the popup on open and
+// back on close, so an IntersectionObserver cleanly tracks open/close:
+// auto-play only runs while the stack is actually visible, and
+// reopening never duplicates listeners or chrome.
+//
+// Photos are keyed by modal id. Stills come first and GIFs last.
+// Very heavy GIFs are flagged so they only download when they are
+// about to be shown, instead of on page load.
 
 const PHOTO_BASE = 'assets/images/portfolio/';
 
@@ -53,11 +59,11 @@ const GRID_ICON =
   '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/>' +
   '<rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>';
 const CHEVRON_LEFT =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<path d="M15 5l-7 7 7 7"/></svg>';
 const CHEVRON_RIGHT =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<path d="M9 5l7 7-7 7"/></svg>';
 
@@ -71,9 +77,9 @@ function loadPhoto(card) {
   if (image.complete && image.naturalWidth > 0) image.classList.add('is-loaded');
 }
 
-function buildStack(anchor, image, photos, stackIndex) {
-  const itemWrap = anchor.closest('.item-wrap');
+function buildModalStack(modal, media, photos) {
   const count = photos.length;
+  const originalImage = media.querySelector('.popup-modal__image');
 
   const wrap = document.createElement('div');
   wrap.className = 'photo-stack-wrap';
@@ -81,7 +87,7 @@ function buildStack(anchor, image, photos, stackIndex) {
   wrap.setAttribute('role', 'group');
   wrap.setAttribute(
     'aria-label',
-    `${count} project photos. Drag, click, or use arrow keys to flip. Press Enter for details.`,
+    `${count} project photos. Drag, click, or use arrow keys to flip.`,
   );
 
   const stack = document.createElement('div');
@@ -92,9 +98,10 @@ function buildStack(anchor, image, photos, stackIndex) {
     const card = document.createElement('div');
     card.className = 'photo-stack__card';
     const cardImage = document.createElement('img');
-    cardImage.alt = index === 0 ? image.alt : '';
+    cardImage.alt = index === 0 ? (originalImage?.alt ?? '') : '';
     cardImage.draggable = false;
     cardImage.dataset.src = PHOTO_BASE + photo;
+    if (/\.gif$/i.test(photo)) cardImage.classList.add('is-gif');
     if (HEAVY_PHOTOS.has(photo)) card.dataset.heavy = 'true';
     card.append(cardImage);
     stack.append(card);
@@ -104,10 +111,6 @@ function buildStack(anchor, image, photos, stackIndex) {
   const countChip = document.createElement('span');
   countChip.className = 'photo-stack__chip photo-stack__count';
   countChip.innerHTML = `${GRID_ICON}<span>${count} Photos</span>`;
-
-  const detailsChip = document.createElement('span');
-  detailsChip.className = 'photo-stack__chip photo-stack__details';
-  detailsChip.textContent = 'Details';
 
   const statusChip = document.createElement('span');
   statusChip.className = 'photo-stack__chip photo-stack__status';
@@ -134,9 +137,12 @@ function buildStack(anchor, image, photos, stackIndex) {
   nextButton.setAttribute('aria-label', 'Next photo');
   nextButton.innerHTML = CHEVRON_RIGHT;
 
-  wrap.append(countChip, detailsChip, statusChip, prevButton, nextButton);
-  image.replaceWith(wrap);
-  itemWrap?.classList.add('has-photo-stack');
+  wrap.append(countChip, statusChip, prevButton, nextButton);
+
+  // Replace the single modal image (and its blurred backdrop) with the
+  // stack, keeping the media area's existing size.
+  media.replaceChildren(wrap);
+  media.classList.add('has-photo-stack');
 
   let index = 0;
   let animating = false;
@@ -157,13 +163,13 @@ function buildStack(anchor, image, photos, stackIndex) {
         card.style.transform = 'translate(0, 0) rotate(0deg) scale(1)';
         card.style.opacity = '1';
       } else if (pos === 1) {
-        card.style.transform = 'translate(7px, 4px) rotate(2.2deg) scale(0.97)';
+        card.style.transform = 'translate(10px, 6px) rotate(2.2deg) scale(0.97)';
         card.style.opacity = '1';
       } else if (pos === 2) {
-        card.style.transform = 'translate(-7px, 7px) rotate(-2.6deg) scale(0.94)';
+        card.style.transform = 'translate(-10px, 10px) rotate(-2.6deg) scale(0.94)';
         card.style.opacity = '1';
       } else {
-        card.style.transform = 'translate(0, 10px) rotate(1deg) scale(0.91)';
+        card.style.transform = 'translate(0, 14px) rotate(1deg) scale(0.91)';
         card.style.opacity = '0';
       }
       // Heavy GIFs start downloading only when they are on top or next up.
@@ -192,8 +198,7 @@ function buildStack(anchor, image, photos, stackIndex) {
     flip(step, throwDirection);
   }
 
-  // Drag or click on the stack flips; the Details chip is left alone so
-  // its click bubbles to the card link and opens the modal as before.
+  // Drag or click on the stack flips through the photos.
   let dragStartX = null;
   let dragX = 0;
   let dragMoved = false;
@@ -223,16 +228,6 @@ function buildStack(anchor, image, photos, stackIndex) {
   stack.addEventListener('pointerup', endDrag);
   stack.addEventListener('pointercancel', endDrag);
 
-  wrap.addEventListener(
-    'click',
-    (event) => {
-      if (event.target.closest('.photo-stack__details, .photo-stack__arrow')) return;
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    true,
-  );
-
   prevButton.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -244,17 +239,19 @@ function buildStack(anchor, image, photos, stackIndex) {
     manualFlip(1, -1);
   });
 
-  wrap.addEventListener('keydown', (event) => {
-    if (event.target.closest('.photo-stack__arrow')) return;
+  // Arrow keys flip while this modal is open. The visible flag (from
+  // the IntersectionObserver below) is only true while Magnific Popup
+  // is showing this modal, so closed modals never intercept keys and
+  // Escape/backdrop close behavior is untouched.
+  document.addEventListener('keydown', (event) => {
+    if (!visible) return;
+    if (event.target.closest('input, textarea, select')) return;
     if (event.key === 'ArrowRight') {
       event.preventDefault();
       manualFlip(1, -1);
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
       manualFlip(-1, 1);
-    } else if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      anchor.click();
     }
   });
 
@@ -271,66 +268,55 @@ function buildStack(anchor, image, photos, stackIndex) {
     focusWithin = false;
   });
 
-  // First photo shows immediately; the rest load as the stack nears
-  // the viewport, except heavy GIFs (handled in layout).
-  loadPhoto(cards[0]);
   layout(false);
 
-  const nearObserver = new IntersectionObserver(
-    (entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        cards.forEach((card) => {
-          if (!card.dataset.heavy) loadPhoto(card);
-        });
-        nearObserver.disconnect();
-      });
-    },
-    { rootMargin: '300px' },
-  );
-  nearObserver.observe(wrap);
-
+  // Visibility doubles as modal open/close detection: the hidden
+  // modal (mfp-hide) never intersects; the open popup does. Loading
+  // of the non-heavy photos also waits until first open.
   const visibilityObserver = new IntersectionObserver(
     (entries) => {
       entries.forEach((entry) => {
         visible = entry.isIntersecting;
+        if (visible) {
+          cards.forEach((card) => {
+            if (!card.dataset.heavy) loadPhoto(card);
+          });
+          loadPhoto(cards[index]);
+          // Restart the idle clock on open so the first photo gets a
+          // full interval before auto-play flips it away.
+          manualPauseUntil = Math.max(manualPauseUntil, Date.now() + AUTO_PLAY_MS);
+        }
       });
     },
     { threshold: 0.35 },
   );
   visibilityObserver.observe(wrap);
 
-  // Auto-play only while on screen, staggered so stacks do not flip
-  // in sync, and never for reduced-motion visitors.
+  // Idle auto-play only while the modal is open and the stack is on
+  // screen; never for reduced-motion visitors. Closing the modal
+  // flips `visible` to false, which stops auto-play immediately.
   if (!reducedMotion.matches && count > 1) {
-    const staggerMs = (stackIndex * 613) % AUTO_PLAY_MS;
-    window.setTimeout(() => {
-      window.setInterval(() => {
-        if (
-          visible &&
-          !hovering &&
-          !focusWithin &&
-          dragStartX === null &&
-          !document.hidden &&
-          Date.now() > manualPauseUntil
-        ) {
-          flip(1, -1);
-        }
-      }, AUTO_PLAY_MS);
-    }, staggerMs);
+    window.setInterval(() => {
+      if (
+        visible &&
+        !hovering &&
+        !focusWithin &&
+        dragStartX === null &&
+        !document.hidden &&
+        Date.now() > manualPauseUntil
+      ) {
+        flip(1, -1);
+      }
+    }, AUTO_PLAY_MS);
   }
 }
 
-export function initializePhotoStacks() {
-  let stackIndex = 0;
-  document
-    .querySelectorAll('.works-project-grid .item-wrap > a[href^="#modal-"]')
-    .forEach((anchor) => {
-      const modalId = anchor.getAttribute('href').slice(1);
-      const photos = PROJECT_PHOTOS[modalId];
-      const image = anchor.querySelector(':scope > img');
-      if (!photos || photos.length < 2 || !image) return;
-      buildStack(anchor, image, photos, stackIndex);
-      stackIndex += 1;
-    });
+export function initializeModalPhotoStacks() {
+  document.querySelectorAll('.works-modals .popup-modal').forEach((modal) => {
+    const photos = PROJECT_PHOTOS[modal.id];
+    if (!photos || photos.length < 2) return;
+    const media = modal.querySelector('.popup-modal__media');
+    if (!media) return;
+    buildModalStack(modal, media, photos);
+  });
 }

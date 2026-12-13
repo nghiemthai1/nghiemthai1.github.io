@@ -1,7 +1,7 @@
 import { initializeContactForm } from './contact-form.js?v=20260907-19';
 import { initializeSite } from './site.js?v=20260908-33';
 import { initializeWorksShowcase } from './works-showcase.js?v=20260907-4';
-import { initializePhotoStacks } from './photo-stack.js?v=20261212-1';
+import { initializeModalPhotoStacks } from './photo-stack.js?v=20261213-1';
 import { initializeDigitalTwin } from './digital-twin.js?v=20260910-readme';
 import { initializeHeroGlobe } from './hero-globe.js?v=20260908-38';
 
@@ -48,7 +48,7 @@ async function start() {
     initializeContactForm();
     initializeWorksShowcase();
     initializeSite(window.jQuery);
-    initializePhotoStacks();
+    initializeModalPhotoStacks();
     initializeHeroGlobe();
     await initializeDigitalTwin();
   } catch (error) {
