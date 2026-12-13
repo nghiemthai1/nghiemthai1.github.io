@@ -6,7 +6,7 @@ import { initializeDigitalTwin } from './digital-twin.js?v=20260910-readme';
 import { initializeHeroGlobe } from './hero-globe.js?v=20260908-38';
 
 const partialNames = ['header', 'about', 'portfolio', 'testimonials', 'contact', 'footer', 'digital-twin'];
-const PARTIAL_REVISION = '20260909-76';
+const PARTIAL_REVISION = '20261213-1';
 
 function createHomeAboutScene() {
   const home = document.querySelector('#home');

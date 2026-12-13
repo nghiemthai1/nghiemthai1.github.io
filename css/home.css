@@ -854,6 +854,15 @@ header#home .scrolldown a:focus-visible {
    font-size: 13px;
    background: rgba(5, 42, 62, .35);
 }
+#about .about-credentials .about-credential__icon img {
+   width: 19px;
+   height: 19px;
+   padding: 2px;
+   box-sizing: border-box;
+   border-radius: 50%;
+   background: #fff;
+   object-fit: contain;
+}
 #about .about-credential-list p { min-width: 0; margin: 0; }
 #about .about-credential-list strong,
 #about .about-credential-list small { display: block; }
