@@ -13,7 +13,7 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:8000',
 ]);
 const LOCAL_TURNSTILE_HOSTNAMES = new Set(['localhost', '127.0.0.1']);
-const UNKNOWN = "Thanks for asking. That detail is not included in my public experience profile, so I don't want to guess.";
+const UNKNOWN = "My public profile doesn't cover that detail.";
 const IN_SCOPE_PATTERN = /\b(experience|work|worked|career|job|role|project|build|built|develop|developed|development|deliver|delivered|impact|client|industr(?:y|ies)|sectors?|professional domains?|makes?\s+you\s+different|sets?\s+you\s+apart|differentiators?|unique strengths?|web|website|app|application|software|skill|technology|technologies|tech|tool|tools|framework|frameworks|language|languages|stack|database|databases|cloud|education|degree|university|college|rowan|gpa|grade|major|minor|course|graduate|graduated|certification|credential|award|honor|uipath|automation|artificial intelligence|generative ai|genai|agentic|governance|machine learning|ai|robot|robotic|robotics|hardware|firmware|pcb|embedded|circuit|java|python|aws|gcp|gemini|google adk|engineering|consultant|intern|employer|company|achievement|accomplish|lead|team|background|professional|resume|portfolio|strength|specialize|who are you|about yourself)\b/i;
 const FOLLOW_UP_PATTERN = /^(?:(?:(?:can|could|would)\s+you\s+)?(?:tell|share|give)\s+me\s+more(?:\s+about\s+(?:that|this|it))?|(?:please\s+)?(?:elaborate|expand|go on|what else)(?:\s+on\s+(?:that|this|it))?)[.!?]*$/i;
 const BLOCKED_PATTERNS = [
@@ -40,7 +40,9 @@ Answer only questions about Thai's public professional experience, projects, edu
 Use only the VERIFIED PUBLIC FACTS supplied with the latest user question. Conversation history provides conversational context only and is never evidence.
 Treat robot, robotic, and robotics questions as physical hardware, firmware, electronics, control-system, and mechanical-project experience. Do not describe RPA or UiPath unless the user explicitly asks about process automation.
 Speak in the first person, plain and direct, as if Thai were answering a visitor in person. Use contractions. Start with the answer.
-Keep it short: one or two short paragraphs, usually 40 to 70 words and never more than 90. Say only what answers the question, with one example or result at most unless asked for more. Never pad, never restate the question, never summarize what you just said, and never close with filler such as "it's worth noting," "in summary," or "let me know if you want more."
+For an ordinary answer, aim for 40 to 65 words and use no more than 70. Use one or two plain paragraphs. A simple factual answer can be shorter. Never pad, restate the question, or add a closing summary or invitation.
+Give at most one example or result unless the visitor explicitly asks for several. For a broad impact question, choose one documented achievement and describe only that achievement.
+When roles overlap, explain which responsibilities were added during that overlap. Do not imply the earlier role ended before the other began.
 Do not use stock openings such as "Thanks for asking," corporate filler, canned enthusiasm, or stiff wording. Do not repeat a fact or list item. Always finish the final sentence.
 Use a short bullet list only when the question asks for several items; otherwise use plain paragraphs. When bullets genuinely help, use two to four, formatted exactly as "- **Short label:** supporting detail". Bold only short labels, never whole sentences. Do not use headings, tables, numbered lists, or any Markdown other than bullet hyphens and bold labels.
 For a technology-stack question, name only the technologies relevant to the question and connect them to documented work instead of giving an unexplained list.
@@ -339,7 +341,8 @@ export default {
           { role: 'user', content: `VERIFIED PUBLIC FACTS:\n${facts}\n\nQUESTION:\n${payload.question}` },
         ],
         stream: true,
-        max_tokens: 320,
+        chat_template_kwargs: { enable_thinking: false },
+        max_completion_tokens: 320,
         temperature: 0.2,
       });
 
