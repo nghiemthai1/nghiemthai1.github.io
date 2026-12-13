@@ -15,6 +15,12 @@
 // Photos are keyed by modal id. Stills come first and GIFs last.
 // Very heavy GIFs are flagged so they only download when they are
 // about to be shown, instead of on page load.
+//
+// Some GIFs are not animations but slideshows: a few still scenes
+// held for seconds each. Those are split into their individual
+// scenes as separate stack photos, extracted in the browser from
+// the GIF file itself (the frame counts below were verified
+// against the files). True animation/video GIFs stay as GIFs.
 
 const PHOTO_BASE = 'assets/images/portfolio/';
 
@@ -52,6 +58,25 @@ const HEAVY_PHOTOS = new Set([
   'modals/m-ARSL.gif',
 ]);
 
+// Slideshow GIFs and their scene counts. Each scene becomes its
+// own stack photo. Animation GIFs (m-PID, m-FPGA, modals/frame,
+// m-ARSL, m-bike) are not listed and play as GIFs.
+const SLIDESHOW_GIFS = {
+  'PID.gif': 4,
+  'Sumo.gif': 4,
+  'frame.gif': 2,
+  'ARSL.gif': 2,
+  'modals/m-Ellenby.gif': 5,
+  'modals/m-Sumo.gif': 6,
+  'modals/m-memristor.gif': 5,
+  'modals/m-Emblem.gif': 6,
+  'modals/m-signals.gif': 8,
+  'modals/m-pothole.gif': 4,
+  'modals/m-alhzeimer.gif': 3,
+  'modals/m-3dPart.gif': 8,
+  'modals/m-ROV.gif': 3,
+};
+
 const AUTO_PLAY_MS = 4000;
 const MANUAL_PAUSE_MS = 6000;
 const GRID_ICON =
@@ -71,14 +96,257 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 function loadPhoto(card) {
   const image = card.querySelector('img');
-  if (!image || image.src) return;
+  if (!image || image.src || !image.dataset.src) return;
   image.addEventListener('load', () => image.classList.add('is-loaded'), { once: true });
   image.src = image.dataset.src;
   if (image.complete && image.naturalWidth > 0) image.classList.add('is-loaded');
 }
 
+// Minimal GIF frame extractor: returns composited RGBA frames.
+// Handles global/local palettes, transparency, interlacing, and
+// disposal methods 0-3. Used to split slideshow GIFs (a few still
+// scenes held for seconds each) into separate stack photos.
+function extractGifFrames(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let pos = 0;
+  const readByte = () => bytes[pos++];
+  const readShort = () => bytes[pos++] | (bytes[pos++] << 8);
+  const header = String.fromCharCode(...bytes.subarray(0, 6));
+  if (header !== 'GIF87a' && header !== 'GIF89a') throw new Error('Not a GIF');
+  pos = 6;
+  const width = readShort();
+  const height = readShort();
+  const packed = readByte();
+  readByte(); // background color index
+  readByte(); // aspect ratio
+  const readPalette = (size) => {
+    const palette = [];
+    for (let i = 0; i < size; i++) palette.push([readByte(), readByte(), readByte()]);
+    return palette;
+  };
+  const globalPalette = packed & 0x80 ? readPalette(2 << (packed & 0x07)) : null;
+
+  const skipSubBlocks = () => {
+    let size = readByte();
+    while (size) {
+      pos += size;
+      size = readByte();
+    }
+  };
+
+  const decodeLzw = (minCodeSize, data) => {
+    const clearCode = 1 << minCodeSize;
+    const endCode = clearCode + 1;
+    let codeSize = minCodeSize + 1;
+    let dictionary = [];
+    const resetDictionary = () => {
+      dictionary = [];
+      for (let i = 0; i < clearCode; i++) dictionary.push([i]);
+      dictionary.push(null, null); // clear + end
+      codeSize = minCodeSize + 1;
+    };
+    resetDictionary();
+    const output = [];
+    let bitBuffer = 0;
+    let bitCount = 0;
+    let dataPos = 0;
+    let previous = null;
+    while (dataPos < data.length || bitCount >= codeSize) {
+      while (bitCount < codeSize && dataPos < data.length) {
+        bitBuffer |= data[dataPos++] << bitCount;
+        bitCount += 8;
+      }
+      if (bitCount < codeSize) break;
+      const code = bitBuffer & ((1 << codeSize) - 1);
+      bitBuffer >>= codeSize;
+      bitCount -= codeSize;
+      if (code === clearCode) {
+        resetDictionary();
+        previous = null;
+        continue;
+      }
+      if (code === endCode) break;
+      let entry;
+      if (dictionary[code]) {
+        entry = dictionary[code];
+      } else if (previous) {
+        entry = previous.concat(previous[0]);
+      } else {
+        break;
+      }
+      for (const pixel of entry) output.push(pixel);
+      if (previous) {
+        dictionary.push(previous.concat(entry[0]));
+        if (dictionary.length === (1 << codeSize) && codeSize < 12) codeSize++;
+      }
+      previous = entry;
+    }
+    return output;
+  };
+
+  const frames = [];
+  const canvas = new Uint8ClampedArray(width * height * 4);
+  let disposal = 0;
+  let transparentIndex = -1;
+  let previousCanvas = null;
+
+  while (pos < bytes.length) {
+    const marker = readByte();
+    if (marker === 0x3b) break; // trailer
+    if (marker === 0x21) {
+      const label = readByte();
+      if (label === 0xf9) {
+        const blockSize = readByte();
+        const gcePacked = readByte();
+        disposal = (gcePacked >> 2) & 0x07;
+        readShort(); // delay
+        const transIndex = readByte();
+        transparentIndex = gcePacked & 0x01 ? transIndex : -1;
+        pos += blockSize - 4;
+        readByte(); // terminator
+      } else {
+        skipSubBlocks();
+      }
+      continue;
+    }
+    if (marker !== 0x2c) throw new Error('Unexpected GIF block');
+    const left = readShort();
+    const top = readShort();
+    const frameWidth = readShort();
+    const frameHeight = readShort();
+    const imagePacked = readByte();
+    const palette = imagePacked & 0x80 ? readPalette(2 << (imagePacked & 0x07)) : globalPalette;
+    const interlaced = Boolean(imagePacked & 0x40);
+    const minCodeSize = readByte();
+    const chunks = [];
+    let chunkSize = readByte();
+    while (chunkSize) {
+      chunks.push(bytes.subarray(pos, pos + chunkSize));
+      pos += chunkSize;
+      chunkSize = readByte();
+    }
+    const data = new Uint8Array(chunks.reduce((sum, c) => sum + c.length, 0));
+    let offset = 0;
+    for (const chunk of chunks) {
+      data.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const indices = decodeLzw(minCodeSize, data);
+
+    if (disposal === 3) previousCanvas = new Uint8ClampedArray(canvas);
+    const rowOrder = [];
+    if (interlaced) {
+      for (const [start, step] of [[0, 8], [4, 8], [2, 4], [1, 2]]) {
+        for (let y = start; y < frameHeight; y += step) rowOrder.push(y);
+      }
+    } else {
+      for (let y = 0; y < frameHeight; y++) rowOrder.push(y);
+    }
+    rowOrder.forEach((y, rowIndex) => {
+      for (let x = 0; x < frameWidth; x++) {
+        const colorIndex = indices[rowIndex * frameWidth + x];
+        if (colorIndex === undefined || colorIndex === transparentIndex) continue;
+        const color = palette[colorIndex];
+        if (!color) continue;
+        const target = ((top + y) * width + left + x) * 4;
+        canvas[target] = color[0];
+        canvas[target + 1] = color[1];
+        canvas[target + 2] = color[2];
+        canvas[target + 3] = 255;
+      }
+    });
+    frames.push(new Uint8ClampedArray(canvas));
+    if (disposal === 2) {
+      for (let y = 0; y < frameHeight; y++) {
+        for (let x = 0; x < frameWidth; x++) {
+          const target = ((top + y) * width + left + x) * 4;
+          canvas[target + 3] = 0;
+        }
+      }
+    } else if (disposal === 3 && previousCanvas) {
+      canvas.set(previousCanvas);
+    }
+    disposal = 0;
+    transparentIndex = -1;
+  }
+  return { width, height, frames };
+}
+
+// Extracted slideshow scenes, cached by GIF path. Each scene is a
+// blob URL ready to drop into a card <img>.
+const slideshowCache = new Map();
+
+function loadSlideshowScenes(path) {
+  if (!slideshowCache.has(path)) {
+    const scenes = fetch(PHOTO_BASE + path)
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.arrayBuffer();
+      })
+      .then(
+        (buffer) =>
+          new Promise((resolve) => {
+            // Decoding takes a few hundred ms; let the modal finish
+            // opening before doing it on the main thread.
+            window.setTimeout(() => {
+              try {
+                const { width, height, frames } = extractGifFrames(buffer);
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const context = canvas.getContext('2d');
+                const urls = frames.map((frame) => {
+                  context.putImageData(new ImageData(frame, width, height), 0, 0);
+                  return canvas.toDataURL('image/png');
+                });
+                resolve(urls);
+              } catch {
+                resolve(null);
+              }
+            }, 60);
+          }),
+      )
+      .catch(() => null);
+    slideshowCache.set(path, scenes);
+  }
+  return slideshowCache.get(path);
+}
+
+// Fill slideshow scene cards once their GIF has been split. If
+// extraction fails, fall back to showing the GIF itself on the
+// first scene card.
+function loadSlideshowCards(cards) {
+  const pending = cards.filter(
+    (card) => card.dataset.slideshow && !card.querySelector('img').src,
+  );
+  const paths = [...new Set(pending.map((card) => card.dataset.slideshow))];
+  paths.forEach((path) => {
+    loadSlideshowScenes(path).then((urls) => {
+      pending
+        .filter((card) => card.dataset.slideshow === path)
+        .forEach((card) => {
+          const image = card.querySelector('img');
+          const scene = Number(card.dataset.scene);
+          const url = urls?.[scene] ?? (scene === 0 ? PHOTO_BASE + path : null);
+          if (!url || image.src) return;
+          image.addEventListener('load', () => image.classList.add('is-loaded'), {
+            once: true,
+          });
+          image.src = url;
+          if (image.complete && image.naturalWidth > 0) image.classList.add('is-loaded');
+        });
+    });
+  });
+}
+
 function buildModalStack(modal, media, photos) {
-  const count = photos.length;
+  // Slideshow GIFs expand into one card per scene.
+  const entries = photos.flatMap((photo) => {
+    const scenes = SLIDESHOW_GIFS[photo];
+    if (!scenes) return [{ photo }];
+    return Array.from({ length: scenes }, (_, scene) => ({ photo, scene }));
+  });
+  const count = entries.length;
   const originalImage = media.querySelector('.popup-modal__image');
 
   const wrap = document.createElement('div');
@@ -94,15 +362,21 @@ function buildModalStack(modal, media, photos) {
   stack.className = 'photo-stack';
   wrap.append(stack);
 
-  const cards = photos.map((photo, index) => {
+  const cards = entries.map((entry, index) => {
     const card = document.createElement('div');
     card.className = 'photo-stack__card';
     const cardImage = document.createElement('img');
     cardImage.alt = index === 0 ? (originalImage?.alt ?? '') : '';
     cardImage.draggable = false;
-    cardImage.dataset.src = PHOTO_BASE + photo;
-    if (/\.gif$/i.test(photo)) cardImage.classList.add('is-gif');
-    if (HEAVY_PHOTOS.has(photo)) card.dataset.heavy = 'true';
+    if (entry.scene === undefined) {
+      cardImage.dataset.src = PHOTO_BASE + entry.photo;
+      if (HEAVY_PHOTOS.has(entry.photo)) card.dataset.heavy = 'true';
+    } else {
+      // Scene extracted from a slideshow GIF on first open.
+      card.dataset.slideshow = entry.photo;
+      card.dataset.scene = String(entry.scene);
+    }
+    if (/\.gif$/i.test(entry.photo)) cardImage.classList.add('is-gif');
     card.append(cardImage);
     stack.append(card);
     return card;
@@ -116,7 +390,7 @@ function buildModalStack(modal, media, photos) {
   statusChip.className = 'photo-stack__chip photo-stack__status';
   const dots = document.createElement('span');
   dots.className = 'photo-stack__dots';
-  const dotEls = photos.map(() => {
+  const dotEls = entries.map(() => {
     const dot = document.createElement('span');
     dot.className = 'photo-stack__dot';
     dots.append(dot);
@@ -282,6 +556,7 @@ function buildModalStack(modal, media, photos) {
             if (!card.dataset.heavy) loadPhoto(card);
           });
           loadPhoto(cards[index]);
+          loadSlideshowCards(cards);
           // Restart the idle clock on open so the first photo gets a
           // full interval before auto-play flips it away.
           manualPauseUntil = Math.max(manualPauseUntil, Date.now() + AUTO_PLAY_MS);
