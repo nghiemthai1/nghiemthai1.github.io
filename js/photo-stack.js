@@ -102,7 +102,9 @@ const SLIDESHOW_GIFS = {
 };
 
 const AUTO_PLAY_MS = 2500;
-const MANUAL_PAUSE_MS = 6000;
+const MANUAL_PAUSE_MS = 1500;
+const OPEN_DELAY_MS = 1200;
+const IDLE_TICK_MS = 250;
 const GRID_ICON =
   '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
   '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/>' +
@@ -452,7 +454,7 @@ function buildModalStack(modal, media, photos) {
   let hovering = false;
   let focusWithin = false;
   let visible = false;
-  let manualPauseUntil = 0;
+  let nextAutoAt = 0;
   const flipMs = () => (reducedMotion.matches ? 0 : 300);
 
   function layout(animate = true) {
@@ -497,7 +499,7 @@ function buildModalStack(modal, media, photos) {
   }
 
   function manualFlip(step, throwDirection) {
-    manualPauseUntil = Date.now() + MANUAL_PAUSE_MS;
+    nextAutoAt = Date.now() + MANUAL_PAUSE_MS;
     flip(step, throwDirection);
   }
 
@@ -512,7 +514,7 @@ function buildModalStack(modal, media, photos) {
     dragMoved = false;
     stack.setPointerCapture(event.pointerId);
     cards[index].style.transition = 'none';
-    manualPauseUntil = Date.now() + MANUAL_PAUSE_MS;
+    nextAutoAt = Date.now() + MANUAL_PAUSE_MS;
   });
   stack.addEventListener('pointermove', (event) => {
     if (dragStartX === null) return;
@@ -586,9 +588,8 @@ function buildModalStack(modal, media, photos) {
           });
           loadPhoto(cards[index]);
           loadSlideshowCards(cards);
-          // Restart the idle clock on open so the first photo gets a
-          // full interval before auto-play flips it away.
-          manualPauseUntil = Math.max(manualPauseUntil, Date.now() + AUTO_PLAY_MS);
+          // First auto-flip comes quickly after open.
+          nextAutoAt = Date.now() + OPEN_DELAY_MS;
         }
       });
     },
@@ -607,11 +608,12 @@ function buildModalStack(modal, media, photos) {
         !focusWithin &&
         dragStartX === null &&
         !document.hidden &&
-        Date.now() > manualPauseUntil
+        Date.now() >= nextAutoAt
       ) {
+        nextAutoAt = Date.now() + AUTO_PLAY_MS;
         flip(1, -1);
       }
-    }, AUTO_PLAY_MS);
+    }, IDLE_TICK_MS);
   }
 }
 
