@@ -20,7 +20,10 @@
 // held for seconds each. Those are split into their individual
 // scenes as separate stack photos, extracted in the browser from
 // the GIF file itself (the frame counts below were verified
-// against the files). True animation/video GIFs stay as GIFs.
+// against the files). True animation/video GIFs stay as GIFs,
+// and auto-play waits for one full loop before flipping away
+// from one. Backward flips bring the previous card in on top
+// instead of throwing the current card out over the next one.
 
 const PHOTO_BASE = 'assets/images/portfolio/';
 
@@ -298,6 +301,95 @@ function extractGifFrames(buffer) {
   return { width, height, frames };
 }
 
+// Loop duration of an animation GIF: sum of its frame delays.
+// Scans block headers only (no LZW decode), so even the 47 MB
+// m-PID.gif parses quickly once cached. Delays are hundredths of
+// a second; browsers clamp 0-1 to 100 ms, mirrored here.
+// [gif-loop-parser]
+function gifLoopMs(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let pos = 0;
+  const readByte = () => bytes[pos++];
+  const readShort = () => bytes[pos++] | (bytes[pos++] << 8);
+  const header = String.fromCharCode(...bytes.subarray(0, 6));
+  if (header !== 'GIF87a' && header !== 'GIF89a') throw new Error('Not a GIF');
+  pos = 6;
+  readShort(); // width
+  readShort(); // height
+  const packed = readByte();
+  readByte(); // background color index
+  readByte(); // aspect ratio
+  if (packed & 0x80) pos += 3 * (2 << (packed & 0x07)); // global palette
+  const skipSubBlocks = () => {
+    let size = readByte();
+    while (size) {
+      pos += size;
+      size = readByte();
+    }
+  };
+  let totalHundredths = 0;
+  let pendingDelay = 0;
+  let frames = 0;
+  while (pos < bytes.length) {
+    const marker = readByte();
+    if (marker === 0x3b) break; // trailer
+    if (marker === 0x21) {
+      const label = readByte();
+      if (label === 0xf9) {
+        const blockSize = readByte();
+        readByte(); // packed fields
+        pendingDelay = readShort();
+        pos += blockSize - 3;
+        readByte(); // terminator
+      } else {
+        skipSubBlocks();
+      }
+      continue;
+    }
+    if (marker !== 0x2c) throw new Error('Unexpected GIF block');
+    pos += 8; // left, top, width, height
+    const imagePacked = readByte();
+    if (imagePacked & 0x80) pos += 3 * (2 << (imagePacked & 0x07)); // local palette
+    readByte(); // LZW minimum code size
+    skipSubBlocks(); // image data
+    totalHundredths += pendingDelay < 2 ? 10 : pendingDelay;
+    pendingDelay = 0;
+    frames++;
+  }
+  if (!frames) throw new Error('No GIF frames');
+  return totalHundredths * 10;
+}
+// [/gif-loop-parser]
+
+// Verified loop durations, used only if fetching/parsing a GIF
+// fails at runtime.
+const GIF_LOOP_FALLBACK_MS = {
+  'modals/m-PID.gif': 18000,
+  'modals/m-FPGA.gif': 20000,
+  'modals/frame.gif': 12100,
+  'modals/m-ARSL.gif': 16010,
+  'modals/m-bike.gif': 12900,
+};
+
+// Loop durations cached by GIF path. Fetched lazily, only once
+// an animation GIF is on top and loaded (so the fetch hits the
+// browser cache instead of competing with the <img> download).
+const gifLoopCache = new Map();
+
+function loadGifLoopMs(path) {
+  if (!gifLoopCache.has(path)) {
+    const duration = fetch(PHOTO_BASE + path)
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.arrayBuffer();
+      })
+      .then((buffer) => gifLoopMs(buffer))
+      .catch(() => GIF_LOOP_FALLBACK_MS[path] ?? null);
+    gifLoopCache.set(path, duration);
+  }
+  return gifLoopCache.get(path);
+}
+
 // Extracted slideshow scenes, cached by GIF path. Each scene is a
 // blob URL ready to drop into a card <img>.
 const slideshowCache = new Map();
@@ -408,6 +500,11 @@ function buildModalStack(modal, media, photos) {
       card.dataset.scene = String(entry.scene);
     }
     if (/\.gif$/i.test(entry.photo)) cardImage.classList.add('is-gif');
+    // Animation GIFs (not slideshow scenes): auto-play waits for
+    // one full loop before flipping away from these.
+    if (entry.scene === undefined && /\.gif$/i.test(entry.photo)) {
+      card.dataset.animation = entry.photo;
+    }
     card.append(cardImage);
     stack.append(card);
     return card;
@@ -484,9 +581,76 @@ function buildModalStack(modal, media, photos) {
     counter.textContent = `${index + 1} of ${count}`;
   }
 
+  // When the top card is an animation GIF, auto-play must not
+  // flip away before one full loop has played. topLoop tracks
+  // that card: when its loop approximately started (laid out on
+  // top and loaded) and the loop duration once known
+  // (undefined = still determining, null = unknown/failed).
+  let topLoop = { card: null, startedAt: 0, durationMs: null };
+
+  function extendAutoForLoop() {
+    if (topLoop.startedAt && topLoop.durationMs) {
+      nextAutoAt = Math.max(nextAutoAt, topLoop.startedAt + topLoop.durationMs);
+    }
+  }
+
+  function noteTopCard() {
+    const card = cards[index];
+    const path = card.dataset.animation;
+    topLoop = { card, startedAt: 0, durationMs: path ? undefined : null };
+    if (!path) return;
+    loadPhoto(card);
+    const image = card.querySelector('img');
+    const begin = () => {
+      if (topLoop.card !== card || topLoop.startedAt) return;
+      topLoop.startedAt = Date.now();
+      loadGifLoopMs(path).then((durationMs) => {
+        if (topLoop.card !== card) return;
+        topLoop.durationMs = durationMs;
+        extendAutoForLoop();
+      });
+    };
+    if (image.complete && image.naturalWidth > 0) {
+      begin();
+    } else {
+      image.addEventListener('load', begin, { once: true });
+      image.addEventListener(
+        'error',
+        () => {
+          if (topLoop.card === card) topLoop.durationMs = null;
+        },
+        { once: true },
+      );
+    }
+  }
+
   function flip(step, throwDirection) {
     if (animating || count < 2) return;
     animating = true;
+    if (step < 0) {
+      // Backward: the previous card comes in on top from the
+      // left (the reverse of the forward throw), over a stack
+      // already laid out behind it. Throwing the current card
+      // out would reveal the next card while showing the
+      // previous one, which reads backwards.
+      index = (index + step + count) % count;
+      layout(true);
+      const incoming = cards[index];
+      incoming.style.transition = 'none';
+      incoming.style.zIndex = String(count + 1);
+      incoming.style.transform = 'translate(-115%, -4%) rotate(-14deg)';
+      incoming.style.opacity = '1';
+      void incoming.offsetWidth; // commit the off-stack start
+      incoming.style.transition = `transform ${flipMs() + 80}ms cubic-bezier(0.3, 0.7, 0.4, 1), opacity ${flipMs() + 80}ms ease`;
+      incoming.style.transform = 'translate(0, 0) rotate(0deg) scale(1)';
+      window.setTimeout(() => {
+        layout(true);
+        animating = false;
+        noteTopCard();
+        extendAutoForLoop();
+      }, flipMs());
+      return;
+    }
     const top = cards[index];
     top.style.transition = `transform ${flipMs() + 80}ms cubic-bezier(0.3, 0.7, 0.4, 1), opacity ${flipMs() + 80}ms ease`;
     top.style.transform = `translate(${throwDirection * 115}%, -4%) rotate(${throwDirection * 14}deg)`;
@@ -495,6 +659,8 @@ function buildModalStack(modal, media, photos) {
       index = (index + step + count) % count;
       layout(true);
       animating = false;
+      noteTopCard();
+      extendAutoForLoop();
     }, flipMs());
   }
 
@@ -588,8 +754,11 @@ function buildModalStack(modal, media, photos) {
           });
           loadPhoto(cards[index]);
           loadSlideshowCards(cards);
-          // First auto-flip comes quickly after open.
+          // First auto-flip comes quickly after open, unless the
+          // top card is an animation GIF still in its first loop.
           nextAutoAt = Date.now() + OPEN_DELAY_MS;
+          noteTopCard();
+          extendAutoForLoop();
         }
       });
     },
@@ -610,6 +779,21 @@ function buildModalStack(modal, media, photos) {
         !document.hidden &&
         Date.now() >= nextAutoAt
       ) {
+        // Never auto-flip away from an animation GIF before one
+        // full loop: wait while its duration is still being
+        // determined, and until the loop end once known. Manual
+        // flips are unaffected.
+        if (topLoop.card === cards[index] && cards[index].dataset.animation) {
+          if (topLoop.durationMs === undefined) return;
+          if (
+            topLoop.durationMs &&
+            topLoop.startedAt &&
+            Date.now() < topLoop.startedAt + topLoop.durationMs
+          ) {
+            nextAutoAt = topLoop.startedAt + topLoop.durationMs;
+            return;
+          }
+        }
         nextAutoAt = Date.now() + AUTO_PLAY_MS;
         flip(1, -1);
       }
